@@ -8,7 +8,9 @@ const getCategories = (post: Post) =>
     : [];
 
 export const isBook = (post: Post) =>
-  post.meta?.type === "book" || getCategories(post).includes("book");
+  Boolean(post.meta?.bookUrl?.trim()) ||
+  post.meta?.type === "book" ||
+  getCategories(post).includes("book");
 
 export const toCategories = (posts: Post[]) => {
   const counts = new Map<string, number>();

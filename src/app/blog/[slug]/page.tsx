@@ -119,9 +119,20 @@ export default async function PostPage({
               <ul className="space-y-2">
                 {book5.map((p) => (
                   <li key={p.slug}>
-                    <Link href={`/blog/${p.slug}`} className="hover:underline">
-                      {p.meta.title ?? p.slug}
-                    </Link>
+                    {p.meta.bookUrl ? (
+                      <a
+                        href={p.meta.bookUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="hover:underline"
+                      >
+                        {p.meta.title ?? p.slug}
+                      </a>
+                    ) : (
+                      <Link href={`/blog/${p.slug}`} className="hover:underline">
+                        {p.meta.title ?? p.slug}
+                      </Link>
+                    )}
                   </li>
                 ))}
               </ul>

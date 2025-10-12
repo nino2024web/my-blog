@@ -14,6 +14,7 @@ export type Post = {
     tags?: string[];
     categories?: string[];
     description?: string;
+    bookUrl?: string;
     published: boolean;
   };
 };

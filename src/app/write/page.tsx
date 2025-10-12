@@ -44,7 +44,21 @@ const CATEGORY_OPTIONS = [
   "プロダクトマネジメント",
   "働き方",
   "音楽",
-  "その他",
+  "TypeScript",
+  "React",
+  "Next.js",
+  "Node.js",
+  "GraphQL",
+  "Docker",
+  "Kubernetes",
+  "DB",
+  "Tailwind CSS",
+  "Ruby",
+  "Webpack",
+  "pnpm",
+  "Vite",
+  "ESLint",
+  "Prettier",
 ];
 
 function useDebouncedValue<T>(value: T, delay: number) {
@@ -120,6 +134,10 @@ export default function Write() {
   const [date, setDate] = useState(() => todayISODate());
   const [categories, setCategories] = useState<string[]>([]);
   const [description, setDescription] = useState("");
+  const [bookUrl, setBookUrl] = useState("");
+  const [customOptions, setCustomOptions] = useState<string[]>([]);
+  const [customCategoryInput, setCustomCategoryInput] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
   const [published, setPublished] = useState(false);
   const [body, setBody] = useState(DEFAULT_BODY);
   const [msg, setMsg] = useState("");
@@ -133,16 +151,53 @@ export default function Write() {
     setCategories((prev) =>
       prev.includes(category)
         ? prev.filter((c) => c !== category)
-        : [...prev, category],
+        : [...prev, category]
     );
   };
 
+  const addCustomCategory = () => {
+    const value = customCategoryInput.trim();
+    if (!value) {
+      return;
+    }
+    const lower = value.toLowerCase();
+    const baseMatch = CATEGORY_OPTIONS.find(
+      (category) => category.toLowerCase() === lower
+    );
+    if (baseMatch) {
+      setCategories((prev) =>
+        prev.includes(baseMatch) ? prev : [...prev, baseMatch]
+      );
+      setCustomCategoryInput("");
+      return;
+    }
+    const existingCustom = customOptions.find(
+      (category) => category.toLowerCase() === lower
+    );
+    const nextCategory = existingCustom ?? value;
+    if (!existingCustom) {
+      setCustomOptions((prev) => [...prev, nextCategory]);
+    }
+    setCategories((prev) =>
+      prev.includes(nextCategory) ? prev : [...prev, nextCategory]
+    );
+    setCustomCategoryInput("");
+  };
+
   const sanitizedCategories = categories.map((category) =>
-    category.replace(/"/g, '\\"'),
+    category.replace(/"/g, '\\"')
   );
   const categoriesFrontMatter = sanitizedCategories
     .map((category) => `"${category}"`)
     .join(", ");
+  const allCategoryOptions = [...CATEGORY_OPTIONS, ...customOptions];
+  const categoryFilterLower = categoryFilter.trim().toLowerCase();
+  const filteredCategoryOptions =
+    categoryFilterLower.length === 0
+      ? allCategoryOptions
+      : allCategoryOptions.filter((category) =>
+          category.toLowerCase().includes(categoryFilterLower)
+        );
 
   useEffect(() => {
     const key = "write_autosave";
@@ -154,17 +209,27 @@ export default function Write() {
         setDate(typeof j.date === "string" ? j.date : todayISODate());
         if (Array.isArray(j.categories)) {
           setCategories(
-            j.categories.filter((c: unknown): c is string => typeof c === "string"),
+            j.categories.filter(
+              (c: unknown): c is string => typeof c === "string"
+            )
           );
         } else if (typeof j.tags === "string") {
           setCategories(
             j.tags
               .split(",")
               .map((t: string) => t.trim())
-              .filter(Boolean),
+              .filter(Boolean)
           );
         }
         setDescription(j.description ?? "");
+        setBookUrl(typeof j.bookUrl === "string" ? j.bookUrl : "");
+        if (Array.isArray(j.customOptions)) {
+          setCustomOptions(
+            j.customOptions.filter(
+              (c: unknown): c is string => typeof c === "string"
+            )
+          );
+        }
         setPublished(!!j.published);
         setBody(typeof j.body === "string" ? j.body : DEFAULT_BODY);
       } catch {}
@@ -174,16 +239,44 @@ export default function Write() {
     const key = "write_autosave";
     localStorage.setItem(
       key,
-      JSON.stringify({ title, date, categories, description, published, body })
+      JSON.stringify({
+        title,
+        date,
+        categories,
+        description,
+        bookUrl,
+        customOptions,
+        published,
+        body,
+      })
     );
-  }, [title, date, categories, description, published, body]);
+  }, [
+    title,
+    date,
+    categories,
+    description,
+    bookUrl,
+    customOptions,
+    published,
+    body,
+  ]);
+
+  const safeTitle = (title || slug).replace(/"/g, '\\"');
+  const safeDescription = description.replace(/"/g, '\\"');
+  const safeBookUrl = bookUrl.trim().replace(/"/g, '\\"');
+  const frontMatterLines = [
+    `title: "${safeTitle}"`,
+    `date: "${date}"`,
+    `categories: [${categoriesFrontMatter}]`,
+    `description: "${safeDescription}"`,
+  ];
+  if (safeBookUrl) {
+    frontMatterLines.push(`bookUrl: "${safeBookUrl}"`);
+  }
+  frontMatterLines.push(`published: ${published}`);
 
   const mdx = `---
-title: "${(title || slug).replace(/"/g, '\\"')}"
-date: "${date}"
-categories: [${categoriesFrontMatter}]
-description: "${description.replace(/"/g, '\\"')}"
-published: ${published}
+${frontMatterLines.join("\n")}
 ---
 
 ${body}
@@ -281,6 +374,15 @@ ${body}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
+          <input
+            className="w-full border rounded p-2"
+            placeholder="紹介した本のURL（例: https://...）"
+            value={bookUrl}
+            onChange={(e) => setBookUrl(e.target.value)}
+          />
+          <p className="text-xs text-gray-500">
+            入力するとトップの「最近紹介した本」にこのURLが表示されます（任意）。
+          </p>
           <p className="text-xs text-gray-500">
             タイトルから自動でファイル名が生成されます。
           </p>
@@ -381,25 +483,70 @@ ${body}
               <p className="text-xs text-gray-500 dark:text-gray-400">
                 クリックしてカテゴリーを選択・解除できます。
               </p>
-              <div className="grid grid-cols-2 gap-2">
-                {CATEGORY_OPTIONS.map((category) => {
-                  const selected = categories.includes(category);
-                  return (
-                    <button
-                      key={category}
-                      type="button"
-                      onClick={() => toggleCategory(category)}
-                      aria-pressed={selected}
-                      className={`rounded border px-2 py-1 text-xs transition focus:outline-none focus:ring-2 focus:ring-blue-400 dark:border-zinc-700 ${
-                        selected
-                          ? "bg-black text-white dark:bg-white dark:text-black"
-                          : "bg-white text-gray-700 hover:bg-gray-100 dark:bg-zinc-800 dark:text-gray-100 dark:hover:bg-zinc-700"
-                      }`}
-                    >
-                      {category}
-                    </button>
-                  );
-                })}
+              <div className="flex items-center">
+                <input
+                  type="text"
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="w-full rounded border px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-800 dark:text-gray-100"
+                  placeholder="カテゴリーを検索"
+                  aria-label="カテゴリー検索"
+                />
+              </div>
+              <div className="max-h-64 overflow-y-auto pr-1">
+                {filteredCategoryOptions.length === 0 ? (
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    該当するカテゴリーがありません。
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    {filteredCategoryOptions.map((category) => {
+                      const selected = categories.includes(category);
+                      return (
+                        <button
+                          key={category}
+                          type="button"
+                          onClick={() => toggleCategory(category)}
+                          aria-pressed={selected}
+                          className={`rounded border px-2 py-1 text-xs transition focus:outline-none focus:ring-2 focus:ring-blue-400 dark:border-zinc-700 ${
+                            selected
+                              ? "bg-black text-white dark:bg-white dark:text-black"
+                              : "bg-white text-gray-700 hover:bg-gray-100 dark:bg-zinc-800 dark:text-gray-100 dark:hover:bg-zinc-700"
+                          }`}
+                        >
+                          {category}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              <div className="space-y-2 pt-2">
+                <p className="text-xs font-semibold text-gray-500 dark:text-gray-400">
+                  その他
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={customCategoryInput}
+                    onChange={(e) => setCustomCategoryInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addCustomCategory();
+                      }
+                    }}
+                    className="flex-1 rounded border px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-800 dark:text-gray-100"
+                    placeholder="新しいタグ名"
+                  />
+                  <button
+                    type="button"
+                    onClick={addCustomCategory}
+                    className="rounded border px-3 py-1 text-xs font-semibold text-gray-700 transition hover:bg-gray-200 dark:border-zinc-700 dark:text-gray-100 dark:hover:bg-zinc-700"
+                  >
+                    追加
+                  </button>
+                </div>
               </div>
               <div className="text-xs text-gray-500 dark:text-gray-400">
                 {categories.length > 0
