@@ -334,7 +334,19 @@ ${body}
       body: JSON.stringify({ slug }),
     });
     if (!r2.ok) {
-      setMsg(`push失敗 ${r2.status}`);
+      let detail = "";
+      try {
+        const data = (await r2.json()) as {
+          error?: string;
+          stderr?: string;
+          stdout?: string;
+        };
+        const parts = [data.error, data.stderr, data.stdout].filter(Boolean);
+        detail = parts.join(" / ");
+      } catch {}
+      setMsg(
+        `push失敗 ${r2.status}${detail ? `: ${detail}` : ""}`,
+      );
       return;
     }
     setMsg("公開完了（git push 済）");
