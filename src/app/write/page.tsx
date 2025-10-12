@@ -1,21 +1,28 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { MDXRemote, type MDXRemoteSerializeResult } from "next-mdx-remote";
+import { useRouter } from "next/navigation";
 import * as MdxComponents from "@/components/mdx";
 
 const DEFAULT_BODY = "# 見出し\n\n本文を書いてください。";
 const todayISODate = () => new Date().toISOString().slice(0, 10);
 
-const slugify = (s: string) =>
-  s
-    .normalize("NFKC")
-    .trim()
-    .toLowerCase()
+const slugify = (s: string) => {
+  const normalized = s.normalize("NFKC").trim().toLowerCase();
+  const base = normalized
     .replace(/[^\p{Letter}\p{Number}\s-]/gu, "")
     .replace(/\s+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "")
     .slice(0, 80);
+
+  const ascii = base.replace(/[^a-z0-9-]/g, "");
+  if (ascii) return ascii;
+
+  const fallbackPrefix = normalized.replace(/[^a-z0-9]/g, "").slice(0, 12);
+  const safePrefix = fallbackPrefix || "post";
+  return `${safePrefix}-${Date.now().toString(36)}`.slice(0, 80);
+};
 
 const PREVIEW_DEBOUNCE_MS = 300;
 
@@ -130,6 +137,7 @@ function useMdxPreview(source: string): PreviewResult {
 }
 
 export default function Write() {
+  const router = useRouter();
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(() => todayISODate());
   const [categories, setCategories] = useState<string[]>([]);
@@ -236,6 +244,9 @@ export default function Write() {
     }
   }, []);
   useEffect(() => {
+    setDate(todayISODate());
+  }, []);
+  useEffect(() => {
     const key = "write_autosave";
     localStorage.setItem(
       key,
@@ -322,7 +333,12 @@ ${body}
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ slug }),
     });
-    setMsg(r2.ok ? "公開完了（git push 済）" : `push失敗 ${r2.status}`);
+    if (!r2.ok) {
+      setMsg(`push失敗 ${r2.status}`);
+      return;
+    }
+    setMsg("公開完了（git push 済）");
+    router.push(`/blog/${slug}`);
   }
 
   async function handlePasteOrDrop(file: File) {
