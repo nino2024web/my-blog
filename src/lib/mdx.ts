@@ -12,12 +12,20 @@ export type Post = {
     date: string;
     type?: string;
     tags?: string[];
+    categories?: string[];
     description?: string;
     published: boolean;
   };
 };
 
-export async function listPosts(): Promise<Post[]> {
+type ListPostsOptions = {
+  includeDrafts?: boolean;
+};
+
+export async function listPosts(
+  options: ListPostsOptions = {},
+): Promise<Post[]> {
+  const { includeDrafts = false } = options;
   const files = await fs.readdir(CONTENT_DIR);
   const mdx = files.filter((file) => file.endsWith(".mdx"));
   const posts = await Promise.all(
@@ -26,10 +34,10 @@ export async function listPosts(): Promise<Post[]> {
       const raw = await fs.readFile(path.join(CONTENT_DIR, file), "utf-8");
       const { data, content } = matter(raw);
       return { slug, content, meta: data as Post["meta"] };
-    })
+    }),
   );
   return posts
-    .filter((post) => post.meta.published !== false)
+    .filter((post) => includeDrafts || post.meta.published !== false)
     .sort((a, b) => b.meta.date.localeCompare(a.meta.date));
 }
 
@@ -37,7 +45,7 @@ export async function getPost(slug: string): Promise<Post | null> {
   try {
     const raw = await fs.readFile(
       path.join(CONTENT_DIR, `${slug}.mdx`),
-      "utf-8"
+      "utf-8",
     );
     const { data, content } = matter(raw);
     return { slug, content, meta: data as Post["meta"] };

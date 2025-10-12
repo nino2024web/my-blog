@@ -2,7 +2,8 @@ import Link from "next/link";
 import { MDXRemote, type MDXRemoteProps } from "next-mdx-remote/rsc";
 import remarkGfm from "remark-gfm";
 import * as Mdx from "@/components/mdx";
-import { listPosts } from "@/lib/mdx";
+import { listPosts, type Post } from "@/lib/mdx";
+import { isOwnerLoggedIn } from "@/lib/session";
 import { isBook, toCategories } from "./sidebar-utils";
 
 export const revalidate = 60;
@@ -12,6 +13,12 @@ type SP = Promise<Record<string, string | string[] | undefined>>;
 const PAGE_SIZE = 10;
 
 const normalize = (s: string) => s.toLowerCase();
+const getCategories = (meta: Post["meta"]) =>
+  Array.isArray(meta.categories)
+    ? meta.categories
+    : Array.isArray(meta.tags)
+    ? meta.tags
+    : [];
 
 export default async function BlogIndex({
   searchParams,
@@ -21,18 +28,15 @@ export default async function BlogIndex({
   const sp = await searchParams;
   const q = typeof sp.q === "string" ? sp.q.trim() : "";
   const page = Math.max(1, Number(sp.page ?? 1));
-  const posts = (await listPosts()).sort((a, b) => {
-    const dateA = a.meta.date ? new Date(a.meta.date).getTime() : 0;
-    const dateB = b.meta.date ? new Date(b.meta.date).getTime() : 0;
-    return dateB - dateA;
-  });
+  const isOwner = await isOwnerLoggedIn();
+  const posts = await listPosts({ includeDrafts: isOwner });
 
   const filtered = q
     ? posts.filter((p) => {
         const hay = [
           p.meta.title ?? "",
           p.meta.description ?? "",
-          ...(Array.isArray(p.meta.tags) ? p.meta.tags : []),
+          ...getCategories(p.meta),
           p.slug,
         ]
           .filter(Boolean)
@@ -74,6 +78,7 @@ export default async function BlogIndex({
   const components = Mdx as unknown as MDXRemoteProps["components"];
   const featuredDate =
     typeof featured.meta.date === "string" ? featured.meta.date : "";
+  const featuredCategories = getCategories(featured.meta);
 
   return (
     <main className="bg-slate-100 dark:bg-zinc-950 min-h-screen">
@@ -81,7 +86,7 @@ export default async function BlogIndex({
         <section className="space-y-8 bg-white dark:bg-zinc-900 p-8 shadow-sm">
           <article className="space-y-6">
             <header className="space-y-3">
-            {featuredDate && (
+              {featuredDate && (
                 <p className="text-sm text-gray-500 dark:text-gray-400">
                   <time dateTime={featuredDate}>{featuredDate}</time>
                 </p>
@@ -93,20 +98,20 @@ export default async function BlogIndex({
                 >
                   {featured.meta.title ?? featured.slug}
                 </Link>
-             </h1>
+              </h1>
               {featured.meta.description && (
                 <p className="text-gray-700 dark:text-gray-300">
                   {featured.meta.description}
                 </p>
               )}
-              {Array.isArray(featured.meta.tags) && (
+              {featuredCategories.length > 0 && (
                 <div className="flex flex-wrap gap-2">
-                  {featured.meta.tags.map((t: string) => (
+                  {featuredCategories.map((category: string) => (
                     <span
-                      key={t}
+                      key={category}
                       className="bg-gray-200 px-2 py-0.5 text-xs text-gray-700 dark:bg-zinc-800 dark:text-gray-200"
                     >
-                      #{t}
+                      #{category}
                     </span>
                   ))}
                 </div>

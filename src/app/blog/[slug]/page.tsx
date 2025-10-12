@@ -5,6 +5,7 @@ import { MDXRemote, type MDXRemoteProps } from "next-mdx-remote/rsc";
 import remarkGfm from "remark-gfm";
 import * as Mdx from "@/components/mdx"
 import { isBook, toCategories } from "../sidebar-utils";
+import { isOwnerLoggedIn} from "@/lib/session"
 
 export const revalidate = 60;
 
@@ -19,17 +20,22 @@ export default async function PostPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
+  const isOwner = await isOwnerLoggedIn()
   const post = await getPost(slug);
-  if (!post || post.meta.published === false) return notFound();
+  if (!post || (!isOwner && post.meta.published === false)) return notFound();
 
-  const posts = await listPosts();
+  const posts = await listPosts({includeDrafts: isOwner});
   const categories = toCategories(posts).slice(0, 50);
   const otherPosts = posts.filter((p) => p.slug !== post.slug);
   const latest5 = otherPosts.slice(0, 5);
   const book5 = otherPosts.filter(isBook).slice(0, 5);
   const components = Mdx as unknown as MDXRemoteProps["components"];
   const displayDate = typeof post.meta.date === "string" ? post.meta.date : "";
-  const tags = Array.isArray(post.meta.tags) ? post.meta.tags : [];
+  const postCategories = Array.isArray(post.meta.categories)
+    ? post.meta.categories
+    : Array.isArray(post.meta.tags)
+      ? post.meta.tags
+      : [];
 
   return (
     <main className="bg-slate-100 dark:bg-zinc-950 min-h-screen">
@@ -47,15 +53,15 @@ export default async function PostPage({
                 {post.meta.description}
               </p>
             )}
-            {tags.length > 0 && (
+            {postCategories.length > 0 && (
               <div className="flex flex-wrap gap-2">
-                {tags.map((tag: string) => (
+                {postCategories.map((category: string) => (
                   <Link
-                    key={tag}
-                    href={`/blog?q=${encodeURIComponent(tag)}`}
+                    key={category}
+                    href={`/blog?q=${encodeURIComponent(category)}`}
                     className="bg-gray-200 px-2 py-0.5 text-xs text-gray-700 transition hover:bg-gray-300 dark:bg-zinc-800 dark:text-gray-200 dark:hover:bg-zinc-700"
                   >
-                    #{tag}
+                    #{category}
                   </Link>
                 ))}
               </div>

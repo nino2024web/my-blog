@@ -1,33 +1,148 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { MDXRemote, type MDXRemoteSerializeResult } from "next-mdx-remote";
+import * as MdxComponents from "@/components/mdx";
+
+const DEFAULT_BODY = "# 見出し\n\n本文を書いてください。";
+const todayISODate = () => new Date().toISOString().slice(0, 10);
 
 const slugify = (s: string) =>
   s
-    .toLowerCase()
+    .normalize("NFKC")
     .trim()
-    .replace(/[ぁ-んァ-ン]/g, "")
-    .replace(/[^a-z0-9\s-]/g, "")
+    .toLowerCase()
+    .replace(/[^\p{Letter}\p{Number}\s-]/gu, "")
     .replace(/\s+/g, "-")
     .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
     .slice(0, 80);
+
+const PREVIEW_DEBOUNCE_MS = 300;
+
+type MdxPreview = MDXRemoteSerializeResult<Record<string, unknown>>;
+
+type PreviewResult = {
+  mdx: MdxPreview | null;
+  error: string | null;
+  loading: boolean;
+};
+
+const CATEGORY_OPTIONS = [
+  "書評",
+  "テクノロジー",
+  "プログラミング",
+  "AI",
+  "ウェブ開発",
+  "モバイル",
+  "デザイン",
+  "UI/UX",
+  "データサイエンス",
+  "機械学習",
+  "クラウド",
+  "セキュリティ",
+  "マーケティング",
+  "プロダクトマネジメント",
+  "働き方",
+  "音楽",
+  "その他",
+];
+
+function useDebouncedValue<T>(value: T, delay: number) {
+  const [debounced, setDebounced] = useState(value);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+
+  return debounced;
+}
+
+function useMdxPreview(source: string): PreviewResult {
+  const [state, setState] = useState<PreviewResult>({
+    mdx: null,
+    error: null,
+    loading: false,
+  });
+
+  useEffect(() => {
+    if (!source.trim()) {
+      setState({ mdx: null, error: null, loading: false });
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+    setState((prev) => ({ ...prev, loading: true }));
+
+    async function renderPreview() {
+      try {
+        const res = await fetch("/api/content/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ body: source }),
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as { mdx: MdxPreview | null };
+        if (active) {
+          setState({ mdx: data.mdx ?? null, error: null, loading: false });
+        }
+      } catch (error) {
+        if (active && error instanceof Error && error.name === "AbortError") {
+          return;
+        }
+        if (active) {
+          setState({
+            mdx: null,
+            error: error instanceof Error ? error.message : String(error),
+            loading: false,
+          });
+        }
+      }
+    }
+
+    renderPreview();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [source]);
+
+  return state;
+}
 
 export default function Write() {
   const [title, setTitle] = useState("");
-  const [slug, setSlug] = useState("");
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
-  const [tags, setTags] = useState("memo");
+  const [date, setDate] = useState(() => todayISODate());
+  const [categories, setCategories] = useState<string[]>([]);
   const [description, setDescription] = useState("");
   const [published, setPublished] = useState(false);
-  const [body, setBody] = useState("# 見出し\n\n本文を書いてください。");
+  const [body, setBody] = useState(DEFAULT_BODY);
   const [msg, setMsg] = useState("");
   const [saving, setSaving] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const debouncedBody = useDebouncedValue(body, PREVIEW_DEBOUNCE_MS);
+  const preview = useMdxPreview(debouncedBody);
+  const slug = slugify(title);
 
-  useEffect(() => {
-    if (!slug && title) setSlug(slugify(title));
-  }, [title]);
+  const toggleCategory = (category: string) => {
+    setCategories((prev) =>
+      prev.includes(category)
+        ? prev.filter((c) => c !== category)
+        : [...prev, category],
+    );
+  };
+
+  const sanitizedCategories = categories.map((category) =>
+    category.replace(/"/g, '\\"'),
+  );
+  const categoriesFrontMatter = sanitizedCategories
+    .map((category) => `"${category}"`)
+    .join(", ");
 
   useEffect(() => {
     const key = "write_autosave";
@@ -36,12 +151,22 @@ export default function Write() {
       try {
         const j = JSON.parse(saved);
         setTitle(j.title ?? "");
-        setSlug(j.slug ?? "");
-        setDate(j.date ?? date);
-        setTags(j.tags ?? "memo");
+        setDate(typeof j.date === "string" ? j.date : todayISODate());
+        if (Array.isArray(j.categories)) {
+          setCategories(
+            j.categories.filter((c: unknown): c is string => typeof c === "string"),
+          );
+        } else if (typeof j.tags === "string") {
+          setCategories(
+            j.tags
+              .split(",")
+              .map((t: string) => t.trim())
+              .filter(Boolean),
+          );
+        }
         setDescription(j.description ?? "");
         setPublished(!!j.published);
-        setBody(j.body ?? body);
+        setBody(typeof j.body === "string" ? j.body : DEFAULT_BODY);
       } catch {}
     }
   }, []);
@@ -49,18 +174,15 @@ export default function Write() {
     const key = "write_autosave";
     localStorage.setItem(
       key,
-      JSON.stringify({ title, slug, date, tags, description, published, body })
+      JSON.stringify({ title, date, categories, description, published, body })
     );
-  }, [title, slug, date, tags, description, published, body]);
+  }, [title, date, categories, description, published, body]);
 
   const mdx = `---
-title: "${title || slug}"
+title: "${(title || slug).replace(/"/g, '\\"')}"
 date: "${date}"
-tags: [${tags
-    .split(",")
-    .map((t) => `"${t.trim()}"`)
-    .join(", ")}]
-description: "${description}"
+categories: [${categoriesFrontMatter}]
+description: "${description.replace(/"/g, '\\"')}"
 published: ${published}
 ---
 
@@ -69,7 +191,7 @@ ${body}
 
   async function saveDraft() {
     if (!slug) {
-      setMsg("slug を入力してください");
+      setMsg("タイトルを入力してください");
       return;
     }
     setSaving(true);
@@ -84,6 +206,10 @@ ${body}
   }
 
   async function publish() {
+    if (!slug) {
+      setMsg("タイトルを入力してください");
+      return;
+    }
     setMsg("公開処理中…");
 
     const r1 = await fetch("/api/content/save", {
@@ -107,7 +233,10 @@ ${body}
   }
 
   async function handlePasteOrDrop(file: File) {
-    if (!file || !slug) return;
+    if (!file || !slug) {
+      setMsg("タイトルを入力してください");
+      return;
+    }
     setMsg("画像アップロード中…");
     const fd = new FormData();
     fd.append("slug", slug);
@@ -133,7 +262,7 @@ ${body}
       <h1 className="text-2xl font-bold mb-4">記事を書く</h1>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <section className="space-y-2">
+        <section className="space-y-3">
           <input
             className="w-full border rounded p-2"
             placeholder="タイトル"
@@ -141,31 +270,23 @@ ${body}
             onChange={(e) => setTitle(e.target.value)}
           />
           <input
-            className="w-full border rounded p-2"
-            placeholder="スラッグ（英数と-）"
-            value={slug}
-            onChange={(e) => setSlug(e.target.value)}
+            className="border rounded p-2"
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
           />
-          <div className="grid grid-cols-3 gap-2">
-            <input
-              className="border rounded p-2"
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-            />
-            <input
-              className="border rounded p-2 col-span-2"
-              placeholder="タグ（,区切り）"
-              value={tags}
-              onChange={(e) => setTags(e.target.value)}
-            />
-          </div>
           <input
             className="w-full border rounded p-2"
             placeholder="説明（meta用）"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
+          <p className="text-xs text-gray-500">
+            タイトルから自動でファイル名が生成されます。
+          </p>
+          <p className="text-xs text-gray-500">
+            ファイル名: {slug ? `content/${slug}.mdx` : "（未入力）"}
+          </p>
           <label className="flex items-center gap-2">
             <input
               type="checkbox"
@@ -198,7 +319,7 @@ ${body}
 
           <textarea
             ref={textareaRef}
-            className="w-full h-80 border rounded p-2 font-mono"
+            className="h-80 w-full rounded border p-3 font-mono text-sm"
             value={body}
             onChange={(e) => setBody(e.target.value)}
             onPaste={async (e) => {
@@ -208,6 +329,7 @@ ${body}
                 await handlePasteOrDrop(f);
               }
             }}
+            onDragOver={(e) => e.preventDefault()}
             onDrop={async (e) => {
               e.preventDefault();
               const f = Array.from(e.dataTransfer?.files ?? [])[0];
@@ -230,9 +352,62 @@ ${body}
           {msg && <p className="text-sm text-gray-600">{msg}</p>}
         </section>
 
-        <section className="prose max-w-none">
-          <h2>プレビュー</h2>
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown>
+        <section className="space-y-4">
+          <h2 className="text-xl font-semibold">プレビュー</h2>
+          <div className="md:flex md:items-start md:gap-6">
+            <div className="prose max-w-none flex-1">
+              {preview.error ? (
+                <p className="text-sm text-red-600">
+                  プレビューに失敗しました: {preview.error}
+                </p>
+              ) : preview.mdx ? (
+                <MDXRemote
+                  key={preview.mdx.compiledSource}
+                  {...preview.mdx}
+                  components={MdxComponents}
+                />
+              ) : (
+                <p className="text-sm text-gray-500">
+                  {preview.loading
+                    ? "プレビューを生成しています…"
+                    : "本文を入力するとプレビューが表示されます。"}
+                </p>
+              )}
+            </div>
+            <aside className="mt-6 space-y-3 rounded border border-dashed border-gray-300 p-4 text-sm text-gray-700 md:mt-0 md:w-60 dark:border-zinc-700 dark:text-gray-200">
+              <h3 className="text-xs font-semibold tracking-wide text-gray-500 dark:text-gray-400">
+                カテゴリー
+              </h3>
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                クリックしてカテゴリーを選択・解除できます。
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {CATEGORY_OPTIONS.map((category) => {
+                  const selected = categories.includes(category);
+                  return (
+                    <button
+                      key={category}
+                      type="button"
+                      onClick={() => toggleCategory(category)}
+                      aria-pressed={selected}
+                      className={`rounded border px-2 py-1 text-xs transition focus:outline-none focus:ring-2 focus:ring-blue-400 dark:border-zinc-700 ${
+                        selected
+                          ? "bg-black text-white dark:bg-white dark:text-black"
+                          : "bg-white text-gray-700 hover:bg-gray-100 dark:bg-zinc-800 dark:text-gray-100 dark:hover:bg-zinc-700"
+                      }`}
+                    >
+                      {category}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="text-xs text-gray-500 dark:text-gray-400">
+                {categories.length > 0
+                  ? `選択中: ${categories.join("、")}`
+                  : "未選択です。"}
+              </div>
+            </aside>
+          </div>
         </section>
       </div>
     </main>
