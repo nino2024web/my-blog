@@ -37,8 +37,27 @@ export async function POST(req: Request) {
   try {
     await execP("git", ["push", "origin", "main"]);
   } catch (error) {
-    console.error("Push failed", error);
-    return new NextResponse("Push failed", { status: 500 });
+    const stderr =
+      typeof error === "object" && error && "stderr" in error
+        ? String((error as { stderr?: unknown }).stderr ?? "")
+        : "";
+    const stdout =
+      typeof error === "object" && error && "stdout" in error
+        ? String((error as { stdout?: unknown }).stdout ?? "")
+        : "";
+    const message =
+      typeof error === "object" && error && "message" in error
+        ? String((error as { message?: unknown }).message ?? "")
+        : "Push failed";
+    console.error("Push failed", { message, stdout, stderr });
+    return NextResponse.json(
+      {
+        error: message,
+        stdout: stdout.trim() || undefined,
+        stderr: stderr.trim() || undefined,
+      },
+      { status: 500 },
+    );
   }
   return NextResponse.json({ pushed: true });
 }
