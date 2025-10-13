@@ -1,7 +1,8 @@
 "use client";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { MDXRemote, type MDXRemoteSerializeResult } from "next-mdx-remote";
-import { useRouter } from "next/navigation";
 import * as MdxComponents from "@/components/mdx";
 
 const DEFAULT_BODY = "# 見出し\n\n本文を書いてください。";
@@ -150,6 +151,9 @@ export default function Write() {
   const [body, setBody] = useState(DEFAULT_BODY);
   const [msg, setMsg] = useState("");
   const [saving, setSaving] = useState(false);
+  const [editingSlug, setEditingSlug] = useState<string | null>(null);
+  const searchParams = useSearchParams();
+  const slugFromQuery = searchParams.get("slug")?.trim() ?? "";
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const debouncedBody = useDebouncedValue(body, PREVIEW_DEBOUNCE_MS);
   const preview = useMdxPreview(debouncedBody);
@@ -198,7 +202,9 @@ export default function Write() {
   const categoriesFrontMatter = sanitizedCategories
     .map((category) => `"${category}"`)
     .join(", ");
-  const allCategoryOptions = [...CATEGORY_OPTIONS, ...customOptions];
+  const allCategoryOptions = Array.from(
+    new Set([...CATEGORY_OPTIONS, ...customOptions]),
+  );
   const categoryFilterLower = categoryFilter.trim().toLowerCase();
   const filteredCategoryOptions =
     categoryFilterLower.length === 0
@@ -206,6 +212,7 @@ export default function Write() {
       : allCategoryOptions.filter((category) =>
           category.toLowerCase().includes(categoryFilterLower)
         );
+
 
   useEffect(() => {
     const key = "write_autosave";
@@ -240,12 +247,105 @@ export default function Write() {
         }
         setPublished(!!j.published);
         setBody(typeof j.body === "string" ? j.body : DEFAULT_BODY);
+        if (typeof j.editingSlug === "string" && j.editingSlug.trim()) {
+          setEditingSlug(j.editingSlug.trim());
+        }
       } catch {}
     }
   }, []);
   useEffect(() => {
     setDate(todayISODate());
   }, []);
+  useEffect(() => {
+    if (!slugFromQuery) return;
+    if (slugFromQuery === editingSlug) return;
+
+    let cancelled = false;
+    setMsg(`"${slugFromQuery}" を読み込み中…`);
+
+    async function fetchExisting(slugToLoad: string) {
+      try {
+        const res = await fetch(
+          `/api/content/detail?slug=${encodeURIComponent(slugToLoad)}`,
+        );
+        if (!res.ok) {
+          let detail = "";
+          try {
+            const data = (await res.json()) as { error?: string };
+            if (typeof data.error === "string" && data.error) {
+              detail = data.error;
+            }
+          } catch {}
+          throw new Error(detail || `HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as {
+          slug?: string;
+          title?: string;
+          date?: string;
+          categories?: string[];
+          description?: string;
+          bookUrl?: string;
+          published?: boolean;
+          body?: string;
+        };
+        if (cancelled) return;
+
+        const nextCategories = Array.isArray(data.categories)
+          ? data.categories
+              .map((category) =>
+                typeof category === "string" ? category.trim() : "",
+              )
+              .filter(Boolean)
+          : [];
+        const customFromCategories = nextCategories.filter(
+          (category) => !CATEGORY_OPTIONS.includes(category),
+        );
+        setCustomOptions((prev) => {
+          if (customFromCategories.length === 0) return prev;
+          const merged = new Set(prev);
+          customFromCategories.forEach((category) => merged.add(category));
+          return Array.from(merged);
+        });
+
+        setTitle(typeof data.title === "string" ? data.title : "");
+        const resolvedSlug =
+          typeof data.slug === "string" && data.slug ? data.slug : slugToLoad;
+        setEditingSlug(resolvedSlug);
+        setDate(
+          typeof data.date === "string" && data.date.trim()
+            ? data.date.trim()
+            : todayISODate(),
+        );
+        setCategories(nextCategories);
+        setDescription(
+          typeof data.description === "string" ? data.description : "",
+        );
+        setBookUrl(typeof data.bookUrl === "string" ? data.bookUrl : "");
+        setPublished(!!data.published);
+        setBody(
+          typeof data.body === "string" && data.body.length > 0
+            ? data.body
+            : DEFAULT_BODY,
+        );
+        setMsg(
+          `"${typeof data.title === "string" && data.title ? data.title : slugToLoad}" を読み込みました`,
+        );
+      } catch (error) {
+        if (cancelled) return;
+        setMsg(
+          `読み込みに失敗しました: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
+    void fetchExisting(slugFromQuery);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [slugFromQuery, editingSlug]);
   useEffect(() => {
     const key = "write_autosave";
     localStorage.setItem(
@@ -259,6 +359,7 @@ export default function Write() {
         customOptions,
         published,
         body,
+        editingSlug,
       })
     );
   }, [
@@ -270,11 +371,14 @@ export default function Write() {
     customOptions,
     published,
     body,
+    editingSlug,
   ]);
 
-  const safeTitle = (title || slug).replace(/"/g, '\\"');
+  const targetSlug = (editingSlug || slug).trim();
+  const safeTitle = (title || editingSlug || slug).replace(/"/g, '\\"');
   const safeDescription = description.replace(/"/g, '\\"');
   const safeBookUrl = bookUrl.trim().replace(/"/g, '\\"');
+  const fileName = targetSlug ? `content/${targetSlug}.mdx` : "（未入力）";
   const frontMatterLines = [
     `title: "${safeTitle}"`,
     `date: "${date}"`,
@@ -294,7 +398,7 @@ ${body}
 `;
 
   async function saveDraft() {
-    if (!slug) {
+    if (!targetSlug) {
       setMsg("タイトルを入力してください");
       return;
     }
@@ -303,14 +407,16 @@ ${body}
     const r = await fetch("/api/content/save", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ slug, content: mdx }),
+      body: JSON.stringify({ slug: targetSlug, content: mdx }),
     });
     setSaving(false);
-    setMsg(r.ok ? `下書き保存: content/${slug}.mdx` : `保存失敗 ${r.status}`);
+    setMsg(
+      r.ok ? `下書き保存: content/${targetSlug}.mdx` : `保存失敗 ${r.status}`,
+    );
   }
 
   async function publish() {
-    if (!slug) {
+    if (!targetSlug) {
       setMsg("タイトルを入力してください");
       return;
     }
@@ -320,7 +426,7 @@ ${body}
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        slug,
+        slug: targetSlug,
         content: mdx.replace(/published:\s*false/, "published: true"),
       }),
     });
@@ -331,7 +437,7 @@ ${body}
     const r2 = await fetch("/api/content/publish", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ slug }),
+      body: JSON.stringify({ slug: targetSlug }),
     });
     if (!r2.ok) {
       let detail = "";
@@ -350,17 +456,17 @@ ${body}
       return;
     }
     setMsg("公開完了（git push 済）");
-    router.push(`/blog/${slug}`);
+    router.push(`/blog/${targetSlug}`);
   }
 
   async function handlePasteOrDrop(file: File) {
-    if (!file || !slug) {
+    if (!file || !targetSlug) {
       setMsg("タイトルを入力してください");
       return;
     }
     setMsg("画像アップロード中…");
     const fd = new FormData();
-    fd.append("slug", slug);
+    fd.append("slug", targetSlug);
     fd.append("file", file);
     const r = await fetch("/api/content/upload", { method: "POST", body: fd });
     if (!r.ok) {
@@ -414,9 +520,7 @@ ${body}
           <p className="text-xs text-gray-500">
             タイトルから自動でファイル名が生成されます。
           </p>
-          <p className="text-xs text-gray-500">
-            ファイル名: {slug ? `content/${slug}.mdx` : "（未入力）"}
-          </p>
+          <p className="text-xs text-gray-500">ファイル名: {fileName}</p>
           <label className="flex items-center gap-2">
             <input
               type="checkbox"
@@ -505,9 +609,18 @@ ${body}
               )}
             </div>
             <aside className="mt-6 space-y-3 rounded border border-dashed border-gray-300 p-4 text-sm text-gray-700 md:mt-0 md:w-60 dark:border-zinc-700 dark:text-gray-200">
-              <h3 className="text-xs font-semibold tracking-wide text-gray-500 dark:text-gray-400">
-                カテゴリー
-              </h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold tracking-wide text-gray-500 dark:text-gray-400">
+                  カテゴリー
+                </h3>
+                <Link
+                  href="/write/history"
+                  title="過去の記事の一覧を開く"
+                  className="text-[11px] font-semibold text-blue-600 transition hover:underline focus:outline-none focus:ring-2 focus:ring-blue-400 dark:text-blue-300"
+                >
+                  過去の記事を編集
+                </Link>
+              </div>
               <p className="text-xs text-gray-500 dark:text-gray-400">
                 クリックしてカテゴリーを選択・解除できます。
               </p>
